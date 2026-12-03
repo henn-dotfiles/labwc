@@ -5,6 +5,7 @@
 #include <assert.h>
 #include <float.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_scene.h>
@@ -21,6 +22,41 @@
 #include "theme.h"
 #include "view.h"
 
+/*
+ * "@snap:x,y,w,h" names a region in percent of the usable area that is not
+ * in rc.xml. It is created on first use, so panels can snap windows to any
+ * layout (see zhenn_toplevel_workspace_manager_v1) and the window still
+ * finds its region again after a reconfigure or an output change.
+ */
+#define SNAP_REGION_PREFIX "@snap:"
+
+static struct region *
+create_snap_region(const char *region_name, struct output *output)
+{
+	int x, y, width, height, end;
+	if (sscanf(region_name + strlen(SNAP_REGION_PREFIX), "%d,%d,%d,%d%n",
+			&x, &y, &width, &height, &end) != 4
+			|| region_name[strlen(SNAP_REGION_PREFIX) + end]
+			|| x < 0 || y < 0 || width <= 0 || height <= 0
+			|| x + width > 100 || y + height > 100) {
+		return NULL;
+	}
+	struct region *region = znew(*region);
+	region->output = output;
+	region->name = xstrdup(region_name);
+	region->percentage = (struct wlr_box){x, y, width, height};
+	wl_list_append(&output->regions, &region->link);
+	regions_update_geometry(output);
+	return region;
+}
+
+static bool
+is_snap_region(const struct region *region)
+{
+	return !strncmp(region->name, SNAP_REGION_PREFIX,
+		strlen(SNAP_REGION_PREFIX));
+}
+
 struct region *
 regions_from_name(const char *region_name, struct output *output)
 {
@@ -31,6 +67,10 @@ regions_from_name(const char *region_name, struct output *output)
 		if (!strcmp(region->name, region_name)) {
 			return region;
 		}
+	}
+	if (!strncmp(region_name, SNAP_REGION_PREFIX,
+			strlen(SNAP_REGION_PREFIX))) {
+		return create_snap_region(region_name, output);
 	}
 	return NULL;
 }
@@ -95,6 +135,10 @@ regions_from_cursor(void)
 	struct region *closest_region = NULL;
 	struct region *region;
 	wl_list_for_each(region, &output->regions, link) {
+		/* Only rc.xml regions take part in snapping by dragging */
+		if (is_snap_region(region)) {
+			continue;
+		}
 		if (wlr_box_contains_point(&region->geo, lx, ly)) {
 			/* No need for sqrt((x1 - x2)^2 + (y1 - y2)^2) as we just compare */
 			dist = pow(region->center.x - lx, 2) + pow(region->center.y - ly, 2);

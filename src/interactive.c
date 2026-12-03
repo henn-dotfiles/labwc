@@ -363,6 +363,11 @@ interactive_cancel(struct view *view)
 		return;
 	}
 
+	if (server.input_mode == LAB_INPUT_STATE_MOVE) {
+		toplevel_workspace_notify_move_ended(
+			server.seat.cursor->x, server.seat.cursor->y);
+	}
+
 	overlay_finish(&server.seat);
 
 	resize_indicator_hide(view);

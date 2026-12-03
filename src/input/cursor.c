@@ -35,6 +35,7 @@
 #include "resistance.h"
 #include "resize-outlines.h"
 #include "ssd.h"
+#include "toplevel-workspace.h"
 #include "view.h"
 #include "workspaces.h"
 #include "xwayland.h"
@@ -314,6 +315,8 @@ process_cursor_move(uint32_t time)
 
 	view_move(view, x, y);
 	overlay_update(&server.seat);
+	toplevel_workspace_notify_move_motion(view,
+		server.seat.cursor->x, server.seat.cursor->y);
 }
 
 static void

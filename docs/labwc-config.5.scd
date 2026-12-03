@@ -632,7 +632,12 @@ extending outward from the snapped edge.
 	or windows on workspace buttons. When a window move ends over a
 	layer-shell surface, its clients are told where; if one moves the
 	window to a workspace, it also goes back to its geometry from
-	before the move.
+	before the move. The same protocol lets them tile a window to a
+	region, either one from rc.xml or "@snap:x,y,width,height" in
+	percent of the usable area, for snap layout pickers. Such "@snap:"
+	regions need no <regions> entry and are not used when dragging.
+	Clients also get the cursor position while a window is dragged,
+	to show snap layouts at the top of the screen.
 
 *<desktops><initial>*
 	Define the initial starting workspace. This must match one of the names
