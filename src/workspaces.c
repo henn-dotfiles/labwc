@@ -1009,6 +1009,16 @@ workspaces_update_outputs(void)
 					xstrdup(workspace->output->wlr_output->name);
 			}
 			want = fallback;
+			/*
+			 * Evacuated: the fallback output keeps showing its
+			 * own workspace, even if this one had the focus.
+			 */
+			struct workspace *shown = want ? want->workspace : NULL;
+			workspace_set_output(workspace, want);
+			if (shown) {
+				want->workspace = shown;
+			}
+			continue;
 		}
 		workspace_set_output(workspace, want);
 	}
