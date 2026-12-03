@@ -360,6 +360,21 @@ handle_commit(struct wl_listener *listener, void *data)
 			toplevel->scheduled.height = view->current.height;
 		}
 	}
+
+	/*
+	 * An occluded client gets no frame callbacks, so it may ack a
+	 * configure but commit it only after the timeout re-synced
+	 * view->pending to the old size. A layout change in between (e.g. a
+	 * panel restarting) then compares against that stale size and sends
+	 * nothing, leaving a maximized/tiled view at the timed-out size.
+	 * Re-apply the layout once the late commit lands.
+	 */
+	if (view->configure_timed_out && !view->pending_configure_serial) {
+		view->configure_timed_out = false;
+		if (update_required && view->mapped && !view_is_floating(view)) {
+			view_adjust_for_layout_change(view);
+		}
+	}
 }
 
 static int
@@ -428,6 +443,7 @@ handle_configure_timeout(void *data)
 	/* Re-sync pending view with current state */
 	snap_constraints_update(view);
 	view->pending = view->current;
+	view->configure_timed_out = true;
 
 	return 0; /* ignored per wl_event_loop docs */
 }
