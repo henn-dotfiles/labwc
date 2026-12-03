@@ -8,6 +8,9 @@
  * get toplevel_dropped with the cursor position. If one of them answers
  * with move_to_workspace soon after, the window also goes back to where
  * it was before the move, so it does not stay parked over the panel.
+ *
+ * snap_to_region tiles a window to a region, for snap layout pickers.
+ * move_motion and move_ended let them follow a window being dragged.
  */
 #include "toplevel-workspace.h"
 #include <time.h>
@@ -19,10 +22,11 @@
 #include "input/cursor.h"
 #include "labwc.h"
 #include "output.h"
+#include "regions.h"
 #include "view.h"
 #include "workspaces.h"
 
-#define MANAGER_VERSION 1
+#define MANAGER_VERSION 3
 /* How long after a drop move_to_workspace still restores the geometry */
 #define DROP_TIMEOUT_MS 2000
 
@@ -93,6 +97,24 @@ handle_move_to_workspace(struct wl_client *client, struct wl_resource *resource,
 }
 
 static void
+handle_snap_to_region(struct wl_client *client, struct wl_resource *resource,
+		struct wl_resource *toplevel_resource, const char *name)
+{
+	struct wlr_foreign_toplevel_handle_v1 *handle =
+		wl_resource_get_user_data(toplevel_resource);
+	struct view *view = handle ? handle->data : NULL;
+	if (!view || !output_is_usable(view->output)) {
+		return;
+	}
+	struct region *region = regions_from_name(name, view->output);
+	if (!region) {
+		wlr_log(WLR_INFO, "no region %s to snap to", name);
+		return;
+	}
+	view_snap_to_region(view, region);
+}
+
+static void
 handle_destroy(struct wl_client *client, struct wl_resource *resource)
 {
 	wl_resource_destroy(resource);
@@ -101,6 +123,7 @@ handle_destroy(struct wl_client *client, struct wl_resource *resource)
 static const struct zhenn_toplevel_workspace_manager_v1_interface impl = {
 	.destroy = handle_destroy,
 	.move_to_workspace = handle_move_to_workspace,
+	.snap_to_region = handle_snap_to_region,
 };
 
 static void
@@ -144,6 +167,59 @@ toplevel_workspace_init(void)
 	state.on_display_destroy.notify = handle_display_destroy;
 	wl_display_add_destroy_listener(server.wl_display,
 		&state.on_display_destroy);
+}
+
+/* Handle resource of @client for @view, or NULL */
+static struct wl_resource *
+toplevel_resource_for(struct view *view, struct wl_client *client)
+{
+	struct wlr_foreign_toplevel_handle_v1 *handle = view->foreign_toplevel
+		? foreign_toplevel_get_wlr_handle(view->foreign_toplevel) : NULL;
+	if (!handle) {
+		return NULL;
+	}
+	struct wl_resource *toplevel;
+	wl_resource_for_each(toplevel, &handle->resources) {
+		if (wl_resource_get_client(toplevel) == client) {
+			return toplevel;
+		}
+	}
+	return NULL;
+}
+
+void
+toplevel_workspace_notify_move_motion(struct view *view, double x, double y)
+{
+	if (!state.global) {
+		return;
+	}
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &state.resources) {
+		if (wl_resource_get_version(resource) < 3) {
+			continue;
+		}
+		struct wl_resource *toplevel = toplevel_resource_for(view,
+			wl_resource_get_client(resource));
+		if (toplevel) {
+			zhenn_toplevel_workspace_manager_v1_send_move_motion(
+				resource, toplevel, (int)x, (int)y);
+		}
+	}
+}
+
+void
+toplevel_workspace_notify_move_ended(double x, double y)
+{
+	if (!state.global) {
+		return;
+	}
+	struct wl_resource *resource;
+	wl_resource_for_each(resource, &state.resources) {
+		if (wl_resource_get_version(resource) >= 3) {
+			zhenn_toplevel_workspace_manager_v1_send_move_ended(
+				resource, (int)x, (int)y);
+		}
+	}
 }
 
 void
