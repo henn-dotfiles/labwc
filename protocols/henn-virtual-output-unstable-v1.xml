@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="henn_virtual_output_unstable_v1">
+  <copyright>
+    SPDX-License-Identifier: GPL-2.0-only
+  </copyright>
+
+  <interface name="zhenn_virtual_output_manager_v1" version="1">
+    <description summary="give virtual outputs a list of modes">
+      Virtual (headless) outputs have no modes of their own. A client that
+      streams one to a real display, such as a phone, uses this to offer that
+      display's modes, the way a monitor reports them over EDID. Output
+      configuration tools then list and select them like any other modes.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager"/>
+    </request>
+
+    <request name="add_mode">
+      <description summary="add a mode to a virtual output">
+        Adds width x height at refresh to the modes of the enabled virtual
+        output named output_name, unless the same mode is already there.
+        Modes stay until the output is destroyed. Names of unknown,
+        disabled or non-virtual outputs are ignored.
+      </description>
+      <arg name="output_name" type="string"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="refresh" type="int" summary="refresh rate in mHz"/>
+      <arg name="preferred" type="uint" summary="1 if this is the display's preferred mode"/>
+    </request>
+  </interface>
+</protocol>

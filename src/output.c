@@ -19,6 +19,7 @@
 #include <wlr/types/wlr_gamma_control_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_management_v1.h>
+#include <wlr/backend/headless.h>
 #include <wlr/types/wlr_output_power_management_v1.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
@@ -37,6 +38,7 @@
 #include "regions.h"
 #include "session-lock.h"
 #include "view.h"
+#include "virtual-output-modes.h"
 #include "workspaces.h"
 #include "xwayland.h"
 
@@ -337,6 +339,10 @@ handle_output_destroy(struct wl_listener *listener, void *data)
 	}
 
 	wlr_output_state_finish(&output->pending);
+
+	if (wlr_output_is_headless(output->wlr_output)) {
+		virtual_output_modes_free(output->wlr_output);
+	}
 
 	/*
 	 * Ensure that we don't accidentally try to dereference
@@ -1082,6 +1088,15 @@ wlr_output_configuration_v1 *create_output_config(void)
 		}
 	}
 	return config;
+}
+
+void
+output_manager_update_config(void)
+{
+	struct wlr_output_configuration_v1 *config = create_output_config();
+	if (config) {
+		wlr_output_manager_v1_set_configuration(server.output_manager, config);
+	}
 }
 
 static void

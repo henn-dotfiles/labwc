@@ -51,6 +51,8 @@ struct output {
 #undef LAB_NR_LAYERS
 
 void output_init(void);
+/* Send the current output configuration (e.g. new modes) to clients */
+void output_manager_update_config(void);
 void output_finish(void);
 struct output *output_from_wlr_output(struct wlr_output *wlr_output);
 struct output *output_from_name(const char *name);
