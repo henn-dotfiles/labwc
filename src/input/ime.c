@@ -582,7 +582,8 @@ handle_focused_surface_destroy(struct wl_listener *listener, void *data)
 {
 	struct input_method_relay *relay =
 		wl_container_of(listener, relay, focused_surface_destroy);
-	assert(relay->focused_surface == data);
+	/* wlroots 0.21 emits surface destroy with NULL data */
+	assert(relay->focused_surface);
 
 	input_method_relay_set_focus(relay, NULL);
 }
