@@ -476,6 +476,12 @@ refresh_visibility(void)
 		wlr_ext_workspace_handle_v1_set_active(
 			workspace->ext_workspace, visible);
 	}
+	/* Like upstream's workspace switch: suspend views nobody can see */
+	struct view *view;
+	wl_list_for_each(view, &server.views, link) {
+		view_set_suspended(view, !view->visible_on_all_workspaces
+			&& !workspaces_is_visible(view->workspace));
+	}
 	notify_view_outputs();
 }
 
