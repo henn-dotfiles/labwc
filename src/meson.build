@@ -9,6 +9,7 @@ labwc_sources = files(
   'interactive.c',
   'toplevel-workspace.c',
   'virtual-output-modes.c',
+  'output-mirror.c',
   'layers.c',
   'magnifier.c',
   'main.c',

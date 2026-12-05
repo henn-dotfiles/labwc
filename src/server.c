@@ -76,6 +76,7 @@
 #include "theme.h"
 #include "toplevel-workspace.h"
 #include "virtual-output-modes.h"
+#include "output-mirror.h"
 #include "view.h"
 #include "workspaces.h"
 #include "xwayland.h"
@@ -817,6 +818,7 @@ server_init(void)
 		wlr_foreign_toplevel_manager_v1_create(server.wl_display);
 	toplevel_workspace_init();
 	virtual_output_modes_init();
+	output_mirror_init();
 
 	server.foreign_toplevel_list =
 		wlr_ext_foreign_toplevel_list_v1_create(
