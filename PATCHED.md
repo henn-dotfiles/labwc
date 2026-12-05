@@ -16,6 +16,7 @@ branches build on `henn/per-output-workspaces`.
 | `henn/snap-layouts` | Panels snap views to `@snap:x,y,w,h` regions; interactive moves are reported |
 | `henn/evacuate-keep-shown` | An output's evacuated workspaces don't replace the workspace shown elsewhere |
 | `henn/virtual-output-modes` | `zhenn_virtual_output_manager_v1`: give virtual (headless) outputs modes |
+| `henn/output-mirror` | `zhenn_output_mirror_manager_v1`: mirror an output on another, natively |
 
 `henn/configure-timeout-resync` (re-apply the layout after a late commit of
 a timed-out configure) was dropped: upstream b78eb99c keeps the compositor
@@ -42,6 +43,24 @@ affects only the focused output, and workspaces return to their output when
 it reconnects. Upstream now sets the xdg-shell suspended state when switching
 workspaces; this branch does the same for per-output switches (views on a
 workspace not shown on any output are suspended).
+
+## henn/output-mirror
+
+`zhenn_output_mirror_manager_v1` mirrors one output (the source) on another
+(the target). The target leaves the layout, so windows, panels and the
+pointer stay on the other outputs, and its `wl_output` goes away. A scene
+output renders the source's layout box on it, scaled to fit with black bars.
+The `output-mirror` script in the dotfiles uses it.
+
+- The scene output is passive (views keep the source's scale and frame
+  timing) and clipped to the source's box (the bars never show what lies
+  next to it, also when locked). The pointer is drawn through a mirror
+  output cursor. These need the wlroots branches `henn/cursor-mirror`,
+  `henn/scene-passive-output` and `henn/scene-output-clip`.
+- The mirror refits on layout changes and stops when the source goes away.
+- Output management reports the target with its old position and scale. An
+  apply that leaves those unchanged keeps the mirror; any other change to
+  the target stops it first. Stopping restores position and scale.
 
 ## Build
 
