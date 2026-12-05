@@ -31,6 +31,19 @@ struct output {
 
 	struct wl_list regions;  /* struct region.link */
 
+	/*
+	 * Mirroring: while scene_output is set, this output shows what
+	 * source shows and is out of the layout (so output_is_usable() is
+	 * false). source is NULL once it went away; the mirror then stops
+	 * on the next idle.
+	 */
+	struct {
+		struct output *source;
+		struct wlr_scene_output *scene_output;
+		struct wlr_box saved_box; /* layout box before mirroring */
+		float saved_scale;
+	} mirror;
+
 	struct wl_listener destroy;
 	struct wl_listener frame;
 	struct wl_listener request_state;
@@ -74,6 +87,14 @@ struct output *output_get_adjacent(struct output *output,
 	enum lab_edge edge, bool wrap);
 
 bool output_is_usable(struct output *output);
+
+/*
+ * Show source on target, scaled to fit. target leaves the layout. Returns
+ * false if either output can't take part (see zhenn_output_mirror_manager_v1).
+ */
+bool output_mirror_start(struct output *target, struct output *source);
+/* Return a mirroring output to the layout at its old position and scale */
+void output_mirror_stop(struct output *target);
 void output_update_usable_area(struct output *output);
 void output_update_all_usable_areas(bool layout_changed);
 bool output_get_tearing_allowance(struct output *output);

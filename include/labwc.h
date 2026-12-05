@@ -296,6 +296,8 @@ struct server {
 	 * do_output_layout_change() must be called explicitly.
 	 */
 	int pending_output_layout_change;
+	/* Stops mirrors that lost their source, see output.c */
+	struct wl_event_source *mirror_check_idle;
 
 	struct wl_listener renderer_lost;
 

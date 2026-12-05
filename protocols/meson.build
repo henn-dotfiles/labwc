@@ -19,6 +19,7 @@ server_protocols = [
 	'wlr-foreign-toplevel-management-unstable-v1.xml',
 	'henn-toplevel-workspace-unstable-v1.xml',
 	'henn-virtual-output-unstable-v1.xml',
+	'henn-output-mirror-unstable-v1.xml',
 ]
 
 server_protos_src = []

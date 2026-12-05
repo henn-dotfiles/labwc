@@ -11,6 +11,7 @@
 #include <assert.h>
 #include <drm_fourcc.h>
 #include <glib.h>
+#include <math.h>
 #include <strings.h>
 #include <wlr/backend/wayland.h>
 #include <wlr/config.h>
@@ -33,6 +34,7 @@
 #include "labwc.h"
 #include "layers.h"
 #include "node.h"
+#include "output-mirror.h"
 #include "output-state.h"
 #include "output-virtual.h"
 #include "regions.h"
@@ -259,7 +261,10 @@ handle_output_frame(struct wl_listener *listener, void *data)
 	 * frame - which is typically at 60 Hz.
 	 */
 	struct output *output = wl_container_of(listener, output, frame);
-	if (!output_is_usable(output)) {
+	/* A mirror is out of the layout but still renders */
+	struct wlr_scene_output *scene_output = output->scene_output
+		? output->scene_output : output->mirror.scene_output;
+	if (!output->wlr_output->enabled || !scene_output) {
 		return;
 	}
 
@@ -272,7 +277,6 @@ handle_output_frame(struct wl_listener *listener, void *data)
 	}
 #endif
 
-	struct wlr_scene_output *scene_output = output->scene_output;
 	struct wlr_output_state *pending = &output->pending;
 
 	pending->tearing_page_flip = output_get_tearing_allowance(output);
@@ -281,8 +285,10 @@ handle_output_frame(struct wl_listener *listener, void *data)
 
 	struct timespec now = { 0 };
 	clock_gettime(CLOCK_MONOTONIC, &now);
-	wlr_scene_output_send_frame_done(output->scene_output, &now);
+	wlr_scene_output_send_frame_done(scene_output, &now);
 }
+
+static void output_mirror_schedule_check(void);
 
 static void
 handle_output_destroy(struct wl_listener *listener, void *data)
@@ -308,8 +314,27 @@ handle_output_destroy(struct wl_listener *listener, void *data)
 		wlr_scene_output_destroy(output->scene_output);
 		output->scene_output = NULL;
 	}
+	bool was_mirror = output->mirror.scene_output;
+	if (was_mirror) {
+		wlr_cursor_remove_mirror_output(seat->cursor, output->wlr_output);
+		wlr_scene_output_destroy(output->mirror.scene_output);
+		output->mirror.scene_output = NULL;
+		output->mirror.source = NULL;
+	}
 
 	wl_list_remove(&output->link);
+
+	/* Mirrors of this output stop once the destroy is done */
+	struct output *other;
+	wl_list_for_each(other, &server.outputs, link) {
+		if (other->mirror.source == output) {
+			other->mirror.source = NULL;
+			output_mirror_schedule_check();
+		}
+	}
+	if (was_mirror) {
+		output_mirror_notify();
+	}
 	wl_list_remove(&output->frame.link);
 	wl_list_remove(&output->destroy.link);
 	wl_list_remove(&output->request_state.link);
@@ -847,6 +872,49 @@ output_update_for_layout_change(void)
 	cursor_update_image(&server.seat);
 }
 
+static void
+remove_output_from_layout(struct output *output)
+{
+	regions_evacuate_output(output);
+
+	if (server.workspaces.ext_group) {
+		wlr_ext_workspace_group_handle_v1_output_leave(
+			server.workspaces.ext_group, output->wlr_output);
+	}
+
+	/*
+	 * wlr_output_layout_remove() only unbinds the
+	 * wlr_scene_output from the layout; it does not
+	 * destroy it. Destroy explicitly to avoid a leak.
+	 */
+	wlr_scene_output_destroy(output->scene_output);
+	wlr_output_layout_remove(server.output_layout, output->wlr_output);
+	output->scene_output = NULL;
+}
+
+/* Whether head still describes a mirror as clients were told it is */
+static bool
+mirror_head_unchanged(struct output *output,
+		const struct wlr_output_head_v1_state *head)
+{
+	struct wlr_output *o = output->wlr_output;
+	if (!head->enabled
+			|| head->x != output->mirror.saved_box.x
+			|| head->y != output->mirror.saved_box.y
+			|| head->scale != output->mirror.saved_scale
+			|| head->transform != o->transform
+			|| head->adaptive_sync_enabled != (o->adaptive_sync_status
+				== WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED)) {
+		return false;
+	}
+	if (head->mode) {
+		return head->mode == o->current_mode;
+	}
+	return head->custom_mode.width == o->width
+		&& head->custom_mode.height == o->height
+		&& head->custom_mode.refresh == o->refresh;
+}
+
 static bool
 output_config_apply(struct wlr_output_configuration_v1 *config)
 {
@@ -859,6 +927,17 @@ output_config_apply(struct wlr_output_configuration_v1 *config)
 		struct output *output = output_from_wlr_output(o);
 		struct wlr_output_state *os = &output->pending;
 		bool output_enabled = head->state.enabled;
+
+		/*
+		 * Clients send every head. Keep a mirror they didn't
+		 * change; any other change ends it first.
+		 */
+		if (output->mirror.scene_output) {
+			if (mirror_head_unchanged(output, &head->state)) {
+				continue;
+			}
+			output_mirror_stop(output);
+		}
 
 		wlr_output_state_set_enabled(os, output_enabled);
 		if (output_enabled) {
@@ -933,22 +1012,7 @@ output_config_apply(struct wlr_output_configuration_v1 *config)
 					head->state.x, head->state.y);
 			}
 		} else if (was_in_layout) {
-			regions_evacuate_output(output);
-
-			if (server.workspaces.ext_group) {
-				wlr_ext_workspace_group_handle_v1_output_leave(
-					server.workspaces.ext_group,
-					output->wlr_output);
-			}
-
-			/*
-			 * wlr_output_layout_remove() only unbinds the
-			 * wlr_scene_output from the layout; it does not
-			 * destroy it. Destroy explicitly to avoid a leak.
-			 */
-			wlr_scene_output_destroy(output->scene_output);
-			wlr_output_layout_remove(server.output_layout, o);
-			output->scene_output = NULL;
+			remove_output_from_layout(output);
 		}
 	}
 
@@ -1082,6 +1146,11 @@ wlr_output_configuration_v1 *create_output_config(void)
 		if (output_is_usable(output)) {
 			head->state.x = output->scene_output->x;
 			head->state.y = output->scene_output->y;
+		} else if (output->mirror.scene_output) {
+			/* Report a mirror as it was before mirroring */
+			head->state.x = output->mirror.saved_box.x;
+			head->state.y = output->mirror.saved_box.y;
+			head->state.scale = output->mirror.saved_scale;
 		}
 		if (!head->state.mode) {
 			head->state.enabled = false;
@@ -1099,10 +1168,13 @@ output_manager_update_config(void)
 	}
 }
 
+static void mirrors_update(void);
+
 static void
 do_output_layout_change(void)
 {
 	if (!server.pending_output_layout_change) {
+		mirrors_update();
 		struct wlr_output_configuration_v1 *config =
 			create_output_config();
 		if (config) {
@@ -1126,6 +1198,201 @@ handle_output_layout_change(struct wl_listener *listener, void *data)
 	server.pending_output_layout_change--;
 
 	do_output_layout_change();
+}
+
+/* Hide or show the panels (layer surfaces) on an output that mirrors */
+static void
+mirror_set_layers_enabled(struct output *output, bool enabled)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(output->layer_tree); i++) {
+		wlr_scene_node_set_enabled(&output->layer_tree[i]->node, enabled);
+	}
+	wlr_scene_node_set_enabled(&output->layer_popup_tree->node, enabled);
+}
+
+/*
+ * Scale the mirror so the source's layout box fits it, centered, and clip
+ * it to that box so the bars stay black. Returns false if the source can't
+ * be shown.
+ */
+static bool
+mirror_fit(struct output *target)
+{
+	struct output *source = target->mirror.source;
+	if (!output_is_usable(source)) {
+		return false;
+	}
+	struct wlr_box box = {0};
+	wlr_output_layout_get_box(server.output_layout, source->wlr_output, &box);
+	int width, height;
+	wlr_output_transformed_resolution(target->wlr_output, &width, &height);
+	if (wlr_box_empty(&box) || width <= 0 || height <= 0) {
+		return false;
+	}
+
+	float scale = fminf((float)width / box.width, (float)height / box.height);
+	if (target->wlr_output->scale != scale) {
+		wlr_output_state_set_scale(&target->pending, scale);
+		if (!output_state_commit(target)) {
+			return false;
+		}
+	}
+
+	int logical_width, logical_height;
+	wlr_output_effective_resolution(target->wlr_output,
+		&logical_width, &logical_height);
+	int x = box.x - (logical_width - box.width) / 2;
+	int y = box.y - (logical_height - box.height) / 2;
+
+	wlr_scene_output_set_position(target->mirror.scene_output, x, y);
+	wlr_scene_output_set_clip(target->mirror.scene_output, &box);
+	wlr_cursor_add_mirror_output(server.seat.cursor, target->wlr_output, x, y);
+	return true;
+}
+
+static void
+handle_mirror_check(void *data)
+{
+	server.mirror_check_idle = NULL;
+	struct output *output, *tmp;
+	wl_list_for_each_safe(output, tmp, &server.outputs, link) {
+		if (output->mirror.scene_output && !mirror_fit(output)) {
+			output_mirror_stop(output);
+		}
+	}
+}
+
+/*
+ * Stop mirrors that lost their source from an idle callback: it runs
+ * outside of output destroy and layout change handlers.
+ */
+static void
+output_mirror_schedule_check(void)
+{
+	if (!server.mirror_check_idle) {
+		server.mirror_check_idle = wl_event_loop_add_idle(
+			server.wl_event_loop, handle_mirror_check, NULL);
+	}
+}
+
+/* Follow layout changes of the sources */
+static void
+mirrors_update(void)
+{
+	struct output *output;
+	wl_list_for_each(output, &server.outputs, link) {
+		if (output->mirror.scene_output && !mirror_fit(output)) {
+			output_mirror_schedule_check();
+		}
+	}
+}
+
+/* Put an output back where it was before mirroring */
+static void
+mirror_return_to_layout(struct output *target)
+{
+	if (!target->wlr_output->enabled) {
+		return;
+	}
+	if (target->wlr_output->scale != target->mirror.saved_scale) {
+		wlr_output_state_set_scale(&target->pending,
+			target->mirror.saved_scale);
+		output_state_commit(target);
+	}
+	add_output_to_layout(target);
+	/* wlr_output_layout_add() in fact means _move() */
+	wlr_output_layout_add(server.output_layout, target->wlr_output,
+		target->mirror.saved_box.x, target->mirror.saved_box.y);
+}
+
+bool
+output_mirror_start(struct output *target, struct output *source)
+{
+	if (target == source || !output_is_usable(source)
+			|| !target->wlr_output->enabled) {
+		return false;
+	}
+
+	if (target->mirror.scene_output) {
+		/* Switch the source */
+		target->mirror.source = source;
+		if (!mirror_fit(target)) {
+			output_mirror_stop(target);
+			return false;
+		}
+		output_mirror_notify();
+		return true;
+	}
+
+	if (!output_is_usable(target)) {
+		return false;
+	}
+
+	/* A mirror can't show another mirror: stop those of the target */
+	struct output *other;
+	wl_list_for_each(other, &server.outputs, link) {
+		if (other->mirror.source == target) {
+			output_mirror_stop(other);
+		}
+	}
+
+	wlr_output_layout_get_box(server.output_layout, target->wlr_output,
+		&target->mirror.saved_box);
+	target->mirror.saved_scale = target->wlr_output->scale;
+
+	/* An output has one scene output: drop the layout's one first */
+	server.pending_output_layout_change++;
+	remove_output_from_layout(target);
+	struct wlr_scene_output *scene_output =
+		wlr_scene_output_create(server.scene, target->wlr_output);
+	if (!scene_output) {
+		mirror_return_to_layout(target);
+		server.pending_output_layout_change--;
+		do_output_layout_change();
+		return false;
+	}
+	/* Views keep the scale and frame timing of the source */
+	wlr_scene_output_set_passive(scene_output, true);
+	target->mirror.source = source;
+	target->mirror.scene_output = scene_output;
+	mirror_set_layers_enabled(target, false);
+	bool fitted = mirror_fit(target);
+	server.pending_output_layout_change--;
+
+	if (!fitted) {
+		output_mirror_stop(target);
+		return false;
+	}
+
+	wlr_log(WLR_INFO, "mirroring %s on %s", source->wlr_output->name,
+		target->wlr_output->name);
+	do_output_layout_change();
+	output_mirror_notify();
+	return true;
+}
+
+void
+output_mirror_stop(struct output *target)
+{
+	if (!target->mirror.scene_output) {
+		return;
+	}
+
+	wlr_log(WLR_INFO, "stop mirroring on %s", target->wlr_output->name);
+	wlr_cursor_remove_mirror_output(server.seat.cursor, target->wlr_output);
+	wlr_scene_output_destroy(target->mirror.scene_output);
+	target->mirror.scene_output = NULL;
+	target->mirror.source = NULL;
+	mirror_set_layers_enabled(target, true);
+
+	server.pending_output_layout_change++;
+	mirror_return_to_layout(target);
+	server.pending_output_layout_change--;
+
+	do_output_layout_change();
+	/* The top layer was hidden with the rest; hide it again if needed */
+	desktop_update_top_layer_visibility();
+	output_mirror_notify();
 }
 
 static void
