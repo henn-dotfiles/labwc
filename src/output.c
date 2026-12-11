@@ -1152,7 +1152,8 @@ wlr_output_configuration_v1 *create_output_config(void)
 			head->state.y = output->mirror.saved_box.y;
 			head->state.scale = output->mirror.saved_scale;
 		}
-		if (!head->state.mode) {
+		/* An output with a custom mode has a size but no mode */
+		if (!head->state.mode && !head->state.custom_mode.width) {
 			head->state.enabled = false;
 		}
 	}
