@@ -1065,7 +1065,8 @@ wlr_output_configuration_v1 *create_output_config(void)
 			head->state.x = output->scene_output->x;
 			head->state.y = output->scene_output->y;
 		}
-		if (!head->state.mode) {
+		/* An output with a custom mode has a size but no mode */
+		if (!head->state.mode && !head->state.custom_mode.width) {
 			head->state.enabled = false;
 		}
 	}
