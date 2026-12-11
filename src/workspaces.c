@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <wlr/backend/headless.h>
 #include <wlr/types/wlr_ext_workspace_v1.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_scene.h>
@@ -511,7 +512,7 @@ output_is_internal(struct output *output)
 static struct output *
 fallback_output(void)
 {
-	struct output *output, *first = NULL;
+	struct output *output, *best = NULL;
 	wl_list_for_each(output, &server.outputs, link) {
 		if (!output_is_usable(output)) {
 			continue;
@@ -519,11 +520,16 @@ fallback_output(void)
 		if (output_is_internal(output)) {
 			return output;
 		}
-		if (!first) {
-			first = output;
+		/*
+		 * Else a real monitor rather than a virtual one, and the
+		 * oldest of those: the list starts with the newest.
+		 */
+		if (!best || !wlr_output_is_headless(output->wlr_output)
+				|| wlr_output_is_headless(best->wlr_output)) {
+			best = output;
 		}
 	}
-	return first;
+	return best;
 }
 
 /* A hidden workspace that is not bound to a connected output */
