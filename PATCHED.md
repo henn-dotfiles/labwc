@@ -17,6 +17,7 @@ branches build on `henn/per-output-workspaces`.
 | `henn/evacuate-keep-shown` | An output's evacuated workspaces don't replace the workspace shown elsewhere |
 | `henn/virtual-output-modes` | `zhenn_virtual_output_manager_v1`: give virtual (headless) outputs modes |
 | `henn/output-mirror` | `zhenn_output_mirror_manager_v1`: mirror an output on another, natively |
+| `henn/background-effect` | Advertise ext-background-effect-v1, without blur |
 
 `henn/configure-timeout-resync` (re-apply the layout after a late commit of
 a timed-out configure) was dropped: upstream b78eb99c keeps the compositor
@@ -82,3 +83,9 @@ installer does this, after building wlroots and its newer dependencies.
 git fetch origin
 git rebase --rebase-merges --update-refs --onto origin/master <old-base> henn/main
 ```
+
+## henn/background-effect
+
+`dms doctor` warns when the compositor lacks ext-background-effect-v1. labwc
+has no blur renderer, so the patch creates the global with no capabilities:
+clients can set a blur region, and it has no effect.
