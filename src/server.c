@@ -16,6 +16,7 @@
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_drm.h>
 #include <wlr/types/wlr_export_dmabuf_v1.h>
+#include <wlr/types/wlr_ext_background_effect_v1.h>
 #include <wlr/types/wlr_ext_data_control_v1.h>
 #include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
 #include <wlr/types/wlr_ext_image_capture_source_v1.h>
@@ -789,6 +790,12 @@ server_init(void)
 		/* Allow safe removal on shutdown */
 		wl_list_init(&server.toplevel_capture.on.new_request.link);
 	}
+
+	/*
+	 * Nothing here can draw a blur, so advertise the protocol without the
+	 * blur capability: clients may still set a blur region, it has no effect.
+	 */
+	wlr_ext_background_effect_manager_v1_create(server.wl_display, 1, 0);
 
 	wlr_data_control_manager_v1_create(server.wl_display);
 	wlr_ext_data_control_manager_v1_create(server.wl_display,
